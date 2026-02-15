@@ -3,6 +3,8 @@ package dev.cuman.account;
 import dev.cuman.user.User;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,9 +24,9 @@ public class AccountService {
     }
 
     public Account createAccount(User newUser) {
-        Long x = IdAccount++;
-        Account account = new Account(x, newUser.getId(), (double) accountProperties.getDefaultAccountAmount());
-        accountMap.put(x, account);
+        Long newAccount = IdAccount++;
+        Account account = new Account(newAccount, newUser.getId(), (double) accountProperties.getDefaultAccountAmount());
+        accountMap.put(newAccount, account);
         return account;
     }
 
@@ -40,12 +42,12 @@ public class AccountService {
     }
 
     public void addDeposit(Long accountId, Double moneyToDeposit) {
-        Account account = findByAccountId(accountId)
+        Account accountToDeposit = findByAccountId(accountId)
                 .orElseThrow(() -> new IllegalArgumentException("не найден аккаунт с ID %s".formatted(accountId)));
         if (moneyToDeposit <= 0) {
             throw new IllegalArgumentException("Нельзя внести отрицательное значение %s".formatted(moneyToDeposit));
         }
-        account.setMoneyAmount(account.getMoneyAmount() + moneyToDeposit);
+        accountToDeposit.setMoneyAmount(accountToDeposit.getMoneyAmount() + moneyToDeposit);
     }
 
     public Account closeAccount(Long idAccount) {
@@ -65,37 +67,50 @@ public class AccountService {
         return accountToDrop;
     }
 
-    public void withdrawFromAccount(Long idAccount, Double amount) {
+    public void withdrawFromAccount(Long idAccount, Double amountWithdraw) {
         var account = findByAccountId(idAccount)
                 .orElseThrow(() -> new IllegalArgumentException("такого аккаунта нет с ID %d ".formatted(idAccount)));
-        if (amount <= 0) {
+        if (amountWithdraw <= 0) {
             throw new IllegalArgumentException("нельзя списать отрицательное значение");
         }
-        if (account.getMoneyAmount() < amount) {
+        if (account.getMoneyAmount() < amountWithdraw) {
             throw new IllegalArgumentException("недостаточно средств на аккаунте");
         }
-        account.setMoneyAmount(account.getMoneyAmount() - amount);
+        account.setMoneyAmount(account.getMoneyAmount() - amountWithdraw);
     }
 
     public void transfer(Long idAccount, Long targetIdAccount, Double amountTransfer) {
-        var acc1 = findByAccountId(idAccount)
-                .orElseThrow(() -> new IllegalArgumentException("такого аккаунта с id = %d  НЕТ".formatted(idAccount)));
-        var acc2 = findByAccountId(targetIdAccount)
-                .orElseThrow(() -> new IllegalArgumentException("такого аккаунта с id = %d  НЕТ".formatted(targetIdAccount)));
         if (amountTransfer < 10) {
             throw new IllegalArgumentException(
                     "сумма перевода должна быть больше 10"
             );
         }
+        var acc1 = findByAccountId(idAccount)
+                .orElseThrow(() -> new IllegalArgumentException("такого аккаунта с id = %d  НЕТ".formatted(idAccount)));
+        var acc2 = findByAccountId(targetIdAccount)
+                .orElseThrow(() -> new IllegalArgumentException("такого аккаунта с id = %d  НЕТ".formatted(targetIdAccount)));
         if (acc1.getMoneyAmount() < amountTransfer) {
             throw new IllegalArgumentException(
                     "недостаточно средств  Ваш баланс %.2f".formatted(acc1.getMoneyAmount()));
         }
 
-        double totalAmountToDeposit = acc1.getUserId() != acc2.getUserId() ?
-                amountTransfer - amountTransfer * accountProperties.getTransferCommission() : amountTransfer;
+        double totalAmountToDeposit;
+
+        if (!acc1.getUserId().equals(acc2.getUserId())) {
+            BigDecimal amount = BigDecimal.valueOf(amountTransfer);
+            BigDecimal commissionRate = BigDecimal.valueOf(accountProperties.getTransferCommission());
+
+            BigDecimal commission = amount.multiply(commissionRate);
+            BigDecimal total = amount.subtract(commission)
+                    .setScale(2, RoundingMode.HALF_UP); // обычно деньги до 2 знаков
+
+            totalAmountToDeposit = total.doubleValue();
+        } else {
+            totalAmountToDeposit = amountTransfer;
+        }
 
         acc1.setMoneyAmount(acc1.getMoneyAmount() - amountTransfer);
         acc2.setMoneyAmount(acc2.getMoneyAmount() + totalAmountToDeposit);
     }
 }
+
